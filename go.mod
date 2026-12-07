@@ -6,7 +6,7 @@ require (
 	cloud.google.com/go/containeranalysis v0.21.1
 	cloud.google.com/go/iam v1.15.1
 	cloud.google.com/go/storage v1.71.1
-	github.com/aws/aws-sdk-go-v2 v1.48.2
+	github.com/aws/aws-sdk-go-v2 v1.49.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.23
 	github.com/aws/aws-sdk-go-v2/feature/s3/manager v1.23.31
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.117.0
