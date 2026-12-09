@@ -32,6 +32,7 @@ import (
 
 	options "sigs.k8s.io/promo-tools/v4/promoter/image/options"
 	"sigs.k8s.io/promo-tools/v4/promoter/image/promotion"
+	"sigs.k8s.io/promo-tools/v4/promoter/image/provenance"
 )
 
 // FindAttestationRepairs returns the edges of the promoted digests that
@@ -104,6 +105,92 @@ func (di *DefaultPromoterImplementation) FindAttestationRepairs(
 	}
 
 	return repairs, nil
+}
+
+// FindPromotionRecordRepairs returns the edges of the promoted digests
+// that have no promotion attestation in the canonical registry, where the
+// attest phase writes one per target identity and digest. Like when it is
+// written, an attestation of any signer counts. Digests that are not in
+// the canonical registry are left out, and a failed check does not keep
+// the others from being repaired.
+func (di *DefaultPromoterImplementation) FindPromotionRecordRepairs(
+	ctx context.Context, opts *options.Options, edges map[promotion.Edge]any,
+) (map[promotion.Edge]any, error) {
+	if !opts.SignImages || len(edges) == 0 {
+		return map[promotion.Edge]any{}, nil
+	}
+
+	var (
+		g       errgroup.Group
+		mu      sync.Mutex
+		errs    []error
+		repairs = map[promotion.Edge]any{}
+	)
+
+	g.SetLimit(opts.MaxSignatureOps)
+
+	for _, group := range groupEdgesByIdentityDigest(edges, withTagless) {
+		g.Go(func() error {
+			missing, err := di.missingPromotionRecord(ctx, &group[0])
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if err != nil {
+				errs = append(errs, err)
+
+				return nil
+			}
+
+			if !missing {
+				return nil
+			}
+
+			logrus.Infof("No promotion attestation for %s@%s", targetIdentity(&group[0]), group[0].Digest)
+
+			for _, edge := range group {
+				repairs[edge] = nil
+			}
+
+			return nil
+		})
+	}
+
+	_ = g.Wait() //nolint:errcheck // the errors are collected above
+
+	if err := errors.Join(errs...); err != nil {
+		return repairs, fmt.Errorf("checking the promotion attestations of promoted images: %w", err)
+	}
+
+	return repairs, nil
+}
+
+// missingPromotionRecord reports whether the digest of an edge is in the
+// canonical registry without a promotion attestation.
+func (di *DefaultPromoterImplementation) missingPromotionRecord(
+	ctx context.Context, edge *promotion.Edge,
+) (bool, error) {
+	canonical, err := name.NewDigest(canonicalDigestRef(edge))
+	if err != nil {
+		return false, fmt.Errorf("parsing canonical reference of %s: %w", edge.DstReference(), err)
+	}
+
+	if _, err := remote.Head(canonical, append(di.remoteOptions(), remote.WithContext(ctx))...); err != nil {
+		if terr, ok := errors.AsType[*transport.Error](err); ok && terr.StatusCode == http.StatusNotFound {
+			logrus.Debugf("Not repairing %s: not promoted", canonical)
+
+			return false, nil
+		}
+
+		return false, fmt.Errorf("fetching %s: %w", canonical, err)
+	}
+
+	refs, err := di.bundleReferrers(canonical, provenance.PredicateType)
+	if err != nil {
+		return false, err
+	}
+
+	return len(refs) == 0, nil
 }
 
 // missingAttestation returns what the promoted digest of the edges misses,

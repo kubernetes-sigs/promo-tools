@@ -265,3 +265,98 @@ func TestFindAttestationRepairsIndex(t *testing.T) {
 	pushSummary(t, di, dst+unlisted, provenance.SummaryVerifierID)
 	require.Empty(t, find())
 }
+
+func TestFindPromotionRecordRepairs(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+
+	// Another tag of the same digest is repaired along with it.
+	other := edge
+	other.SrcImageTag.Tag, other.DstImageTag.Tag = "v1", "v1"
+	edges := map[promotion.Edge]any{edge: nil, other: nil}
+
+	find := func(opts *options.Options) map[promotion.Edge]any {
+		t.Helper()
+
+		repairs, err := di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+		require.NoError(t, err)
+
+		return repairs
+	}
+
+	// The attest phase of the promotion did not run. The verification
+	// summary is another attestation.
+	pushSummary(t, di, edge.DstReference(), provenance.SummaryVerifierID)
+	require.Equal(t, edges, find(repairTestOptions()))
+
+	// Nothing is attested without signing.
+	unsigned := repairTestOptions()
+	unsigned.SignImages = false
+	require.Empty(t, find(unsigned))
+
+	// Like when it is written, a promotion attestation of any signer
+	// counts, for example the one sigcheck wrote.
+	pushTestAttestation(t, di, host+"/production/myimage", string(edge.Digest), "registry.k8s.io/myimage", testOtherIdentity)
+	require.Empty(t, find(repairTestOptions()))
+}
+
+func TestFindPromotionRecordRepairsError(t *testing.T) {
+	t.Parallel()
+
+	// A failed check is reported and does not keep the others from being
+	// repaired.
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+
+	broken := edge
+	broken.DstImageTag.Name = "Invalid"
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{edge: nil, broken: nil})
+	require.ErrorContains(t, err, "Invalid")
+	require.Equal(t, map[promotion.Edge]any{edge: nil}, repairs)
+}
+
+func TestFindPromotionRecordRepairsNotPromoted(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+
+	// Only in staging, for example because the destination lost it.
+	digest := pushTestImage(t, di, host+"/staging/myimage:"+testTagV1)
+	edges := map[promotion.Edge]any{testEdgeForHost(host, image.Digest(digest)): nil}
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+}
+
+func TestRepairPromotionRecord(t *testing.T) {
+	t.Parallel()
+
+	// What the repair phase does: the missing attestation is found,
+	// written by the attest step and no longer missing.
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	edges := map[promotion.Edge]any{edge: nil}
+	opts := repairTestOptions()
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+	require.NoError(t, err)
+	require.Equal(t, edges, repairs)
+
+	di.attSigner = &certBundleSigner{identity: testSignerIdentity, t: t}
+
+	gen := &recordingPromotionGenerator{}
+	require.NoError(t, di.WriteProvenanceAttestations(context.Background(), opts, nil, repairs, gen))
+
+	// The record names the staging image, which sigcheck does not know.
+	require.Len(t, gen.records, 1)
+	require.Equal(t, edge.SrcReference(), gen.records[0].GetSrcRef())
+
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+}

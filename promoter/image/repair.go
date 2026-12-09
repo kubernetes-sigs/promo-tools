@@ -31,6 +31,61 @@ import (
 	"sigs.k8s.io/promo-tools/v4/promoter/image/schema"
 )
 
+// repairPromotionRecords writes the promotion attestations that promoted
+// images of the manifests miss, for example because the sign or the attest
+// phase of the run that promoted them failed. Promoted images are no
+// promotion candidates, so nothing else writes them with the staging image
+// and the manifest of the promotion: sigcheck knows neither.
+//
+// Only a run limited to a manifest diff repairs them. Without a diff,
+// every image the manifests ever promoted would be checked, and those
+// promoted before promotion wrote attestations would get one.
+func (p *Promoter) repairPromotionRecords(
+	ctx context.Context, opts *options.Options, mfests []schema.Manifest, promotionEdges map[promotion.Edge]any,
+) error {
+	if !opts.SignImages {
+		logrus.Info("Not repairing promotion attestations (--sign=false)")
+
+		return nil
+	}
+
+	if !opts.UseProwManifestDiff && opts.ManifestDiffSince == "" {
+		logrus.Info("Not repairing promotion attestations: the run is not limited to a manifest diff")
+
+		return nil
+	}
+
+	candidates, err := promotedEdges(mfests, promotionEdges)
+	if err != nil {
+		return err
+	}
+
+	if len(candidates) == 0 {
+		logrus.Info("No promoted images to repair the promotion attestations of")
+
+		return nil
+	}
+
+	repairs, findErr := p.impl.FindPromotionRecordRepairs(ctx, opts, candidates)
+	if findErr != nil {
+		findErr = fmt.Errorf("finding promotion attestations to repair: %w", findErr)
+	}
+
+	if len(repairs) == 0 {
+		if findErr == nil {
+			logrus.Info("No promotion attestations to repair")
+		}
+
+		return findErr
+	}
+
+	if err := p.impl.WriteProvenanceAttestations(ctx, opts, mfests, repairs, p.provenanceGenerator); err != nil {
+		return errors.Join(findErr, fmt.Errorf("repairing promotion attestations: %w", err))
+	}
+
+	return findErr
+}
+
 // repairAttestations carries the accepted staging attestations and writes
 // the verification summaries that promoted images of manifests with an
 // enabled provenance policy miss, for example because the attest phase of
@@ -135,6 +190,27 @@ func (p *Promoter) addRepairResults(
 	}
 }
 
+// promotedEdges returns the edges of the manifests that are no promotion
+// candidates of this run, so most likely promoted already.
+func promotedEdges(
+	mfests []schema.Manifest, promotionEdges map[promotion.Edge]any,
+) (map[promotion.Edge]any, error) {
+	edges, err := promotion.ToEdges(mfests)
+	if err != nil {
+		return nil, fmt.Errorf("converting manifests to edges: %w", err)
+	}
+
+	promoted := make(map[promotion.Edge]any, len(edges))
+
+	for edge := range edges {
+		if _, promoting := promotionEdges[edge]; !promoting {
+			promoted[edge] = nil
+		}
+	}
+
+	return promoted, nil
+}
+
 // repairCandidates returns the edges of the manifests that have an enabled
 // provenance policy and are no promotion candidates of this run, so most
 // likely promoted already.
@@ -146,18 +222,14 @@ func repairCandidates(
 		return nil, fmt.Errorf("reading provenance policies: %w", err)
 	}
 
-	edges, err := promotion.ToEdges(mfests)
+	promoted, err := promotedEdges(mfests, promotionEdges)
 	if err != nil {
-		return nil, fmt.Errorf("converting manifests to edges: %w", err)
+		return nil, err
 	}
 
 	candidates := map[promotion.Edge]any{}
 
-	for edge := range edges {
-		if _, promoting := promotionEdges[edge]; promoting {
-			continue
-		}
-
+	for edge := range promoted {
 		if len(schema.ApplicableProvenancePolicies(policies, edge.SrcRegistry.Name, edge.SrcImageTag.Name)) > 0 {
 			candidates[edge] = nil
 		}

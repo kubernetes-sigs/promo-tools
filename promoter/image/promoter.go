@@ -146,6 +146,7 @@ type promoterImplementation interface {
 	CarryAttestations(context.Context, *options.Options, map[promotion.Edge]any, map[string]*provenance.ImageProvenance) error
 	WriteVerificationSummaries(context.Context, *options.Options, []schema.Manifest, map[promotion.Edge]any, map[string]*provenance.Discovery, map[string]*provenance.ImageProvenance) error
 	FindAttestationRepairs(context.Context, *options.Options, map[promotion.Edge]any) (map[promotion.Edge]any, error)
+	FindPromotionRecordRepairs(context.Context, *options.Options, map[promotion.Edge]any) (map[promotion.Edge]any, error)
 
 	// Methods for checking signatures and attestations
 	GetLatestImages(context.Context, *options.Options) ([]checkresults.Image, error)
@@ -288,11 +289,16 @@ func (p *Promoter) PromoteImages(ctx context.Context, opts *options.Options) err
 		return errors.Join(errs...)
 	}))
 
-	// Repair phase: carry the attestations and write the verification
-	// summaries that an earlier run failed to, for promoted images with a
-	// provenance policy. The promotion succeeded and later runs retry, so
-	// a failed repair only warns.
+	// Repair phase: write what the attest phase of an earlier run failed
+	// to: the promotion attestations of promoted images and, for those
+	// with a provenance policy, the carried attestations and the
+	// verification summaries. The promotion succeeded and later runs
+	// retry, so a failed repair only warns.
 	pipe.AddPhase(pipeline.NewPhase("repair", func(ctx context.Context) error {
+		if err := p.repairPromotionRecords(ctx, opts, mfests, promotionEdges); err != nil {
+			logrus.Warnf("Repairing promotion attestations: %v", err)
+		}
+
 		if err := p.repairAttestations(ctx, opts, mfests, promotionEdges); err != nil {
 			logrus.Warnf("Repairing attestations: %v", err)
 		}
