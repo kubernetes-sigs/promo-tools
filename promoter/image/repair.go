@@ -37,9 +37,10 @@ import (
 // promotion candidates, so nothing else writes them with the staging image
 // and the manifest of the promotion: sigcheck knows neither.
 //
-// Only a run limited to a manifest diff repairs them. Without a diff,
-// every image the manifests ever promoted would be checked, and those
-// promoted before promotion wrote attestations would get one.
+// Only a run limited to a manifest diff repairs them, for the digests of
+// the diff: rerunning a failed promotion repairs its images. Of those, the
+// implementation only returns the ones promoted recently that are still
+// in the source registry.
 func (p *Promoter) repairPromotionRecords(
 	ctx context.Context, opts *options.Options, mfests []schema.Manifest, promotionEdges map[promotion.Edge]any,
 ) error {

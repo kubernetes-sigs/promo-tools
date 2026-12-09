@@ -18,8 +18,10 @@ package imagepromoter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/random"
@@ -266,11 +268,25 @@ func TestFindAttestationRepairsIndex(t *testing.T) {
 	require.Empty(t, find())
 }
 
+// uploadedAt makes the test registry report that every digest asked for
+// was uploaded that long ago, like the tag list of Google's registries.
+func uploadedAt(di *DefaultPromoterImplementation, age time.Duration, digests ...image.Digest) {
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		uploaded := map[string]time.Time{}
+		for _, digest := range digests {
+			uploaded[string(digest)] = time.Now().Add(-age)
+		}
+
+		return uploaded, nil
+	}
+}
+
 func TestFindPromotionRecordRepairs(t *testing.T) {
 	t.Parallel()
 
 	host, di := newTLSTestRegistry(t)
 	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
 
 	// Another tag of the same digest is repaired along with it.
 	other := edge
@@ -302,6 +318,74 @@ func TestFindPromotionRecordRepairs(t *testing.T) {
 	require.Empty(t, find(repairTestOptions()))
 }
 
+func TestFindPromotionRecordRepairsWindow(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	edges := map[promotion.Edge]any{edge: nil}
+
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want map[promotion.Edge]any
+	}{
+		{name: "just promoted", age: time.Minute, want: edges},
+		{name: "within the window", age: promotionRecordRepairWindow - time.Hour, want: edges},
+		{name: "promoted a while ago", age: promotionRecordRepairWindow + time.Hour, want: map[promotion.Edge]any{}},
+		{name: "promoted long ago", age: 90 * 24 * time.Hour, want: map[promotion.Edge]any{}},
+	} {
+		uploadedAt(di, tc.age, edge.Digest)
+
+		repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.want, repairs, tc.name)
+	}
+
+	// A registry that does not tell when the digest was uploaded: the
+	// promotion may be old, so nothing is written.
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		return map[string]time.Time{string(edge.Digest): {}}, nil
+	}
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+
+	// The upload times can't be read.
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		return nil, errors.New("listing failed")
+	}
+
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.ErrorContains(t, err, "listing failed")
+	require.Empty(t, repairs)
+}
+
+func TestFindPromotionRecordRepairsSource(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
+	// The same digest promoted from a staging repository that no longer
+	// has it: the attestation must not name it as a source.
+	gone := edge
+	gone.SrcImageTag.Name = "removed"
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{edge: nil, gone: nil})
+	require.NoError(t, err)
+	require.Equal(t, map[promotion.Edge]any{edge: nil}, repairs)
+
+	// Without any source left, nothing is repaired.
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{gone: nil})
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+}
+
 func TestFindPromotionRecordRepairsError(t *testing.T) {
 	t.Parallel()
 
@@ -309,6 +393,7 @@ func TestFindPromotionRecordRepairsError(t *testing.T) {
 	// repaired.
 	host, di := newTLSTestRegistry(t)
 	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
 
 	broken := edge
 	broken.DstImageTag.Name = "Invalid"
@@ -328,6 +413,8 @@ func TestFindPromotionRecordRepairsNotPromoted(t *testing.T) {
 	digest := pushTestImage(t, di, host+"/staging/myimage:"+testTagV1)
 	edges := map[promotion.Edge]any{testEdgeForHost(host, image.Digest(digest)): nil}
 
+	uploadedAt(di, time.Hour)
+
 	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
 	require.NoError(t, err)
 	require.Empty(t, repairs)
@@ -340,6 +427,8 @@ func TestRepairPromotionRecord(t *testing.T) {
 	// written by the attest step and no longer missing.
 	host, di := newTLSTestRegistry(t)
 	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
 	edges := map[promotion.Edge]any{edge: nil}
 	opts := repairTestOptions()
 

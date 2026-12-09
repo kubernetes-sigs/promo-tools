@@ -762,12 +762,22 @@ retry them.
 The repair phase also writes the promotion attestation of promoted images
 that have none in the canonical registry, with or without a provenance
 policy, for example after a failed sign phase, which skips the attest phase.
-That takes two requests per digest. It only does so in a run limited to a
-manifest diff, with `--use-prow-manifest-diff` or `--manifest-diff-since`:
-without one, every image the manifests ever promoted would be checked, and
-those promoted before promotion wrote attestations would get one. A promotion
-attestation of any signer counts, so one that `kpromo sigcheck` wrote first,
-which names neither the staging image nor the manifest, is not replaced.
+Rerunning the failed promotion job repairs its images. An image gets one
+only if:
+
+- the run is limited to a manifest diff, with `--use-prow-manifest-diff` or
+  `--manifest-diff-since`, so that only the digests of the diff are checked,
+- the digest was uploaded to the canonical registry in the last 24 hours:
+  an attestation written later would not record the promotion. The upload
+  time comes from the tag list of the repository, one request per
+  repository, and a registry that does not report it gets nothing written,
+- the image is still in the source registry, which the attestation names as
+  the source of the promotion.
+
+A promotion attestation of any signer counts, so one that `kpromo sigcheck`
+wrote first, which names neither the staging image nor the manifest, is not
+replaced. Images promoted more than 24 hours ago are left to `kpromo
+sigcheck`.
 
 A run only sees the digests its manifests are parsed with. With
 `--use-prow-manifest-diff` that is the digests the change added, and with
