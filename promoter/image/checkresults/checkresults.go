@@ -59,9 +59,15 @@ func (i *Image) String() string {
 type Status struct {
 	Image
 
-	// Signed is true when the image has a signature of the expected
-	// identity. It is only checked for images with tags.
+	// Signed is true when the image has the signatures of the expected
+	// identity that promotion writes: its own and, for an index, those of
+	// the manifests below it. It is only checked for images with tags.
 	Signed bool
+
+	// MissingSignatures are the digests among those that have no such
+	// signature: the digest of the image or, for an index, of manifests
+	// below it.
+	MissingSignatures []string
 
 	// Attested is true when the image has a promotion attestation of the
 	// expected identity. It is only checked when Attest is set.
