@@ -98,9 +98,6 @@ var (
 		"application/vnd.dsse.envelope.v1+json",
 		"application/vnd.in-toto+json",
 	}
-
-	// archSuffixes are the suffixes of the per architecture repositories.
-	archSuffixes = []string{"-amd64", "-arm", "-arm64", "-ppc64le", "-s390x"}
 )
 
 // GetLatestImages returns the images to check: the ones passed as
@@ -311,14 +308,6 @@ func (di *DefaultPromoterImplementation) readLatestImages(
 		imgName, ok := strings.CutPrefix(repo.RepositoryStr(), productionRepositoryPath+"/")
 		if !ok {
 			return nil
-		}
-
-		// We ignore the -arch repositories as the promoter currently
-		// ignores them and does not sign them
-		for _, suffix := range archSuffixes {
-			if strings.HasSuffix(imgName, suffix) {
-				return nil
-			}
 		}
 
 		logrus.Infof("Indexing %d images from %s", len(tags.Manifests), repo)
@@ -669,7 +658,7 @@ func (di *DefaultPromoterImplementation) GetSignatureStatus(
 	return results, nil
 }
 
-// imageStatus checks the signature and the promotion attestation of an
+// imageStatus checks the signatures and the promotion attestation of an
 // image. Signatures are only checked for images with tags, because
 // promotion does not sign digests promoted without a tag, and attestations
 // only for images promoted since promotion writes them.
@@ -680,15 +669,13 @@ func (di *DefaultPromoterImplementation) imageStatus(
 	edge := di.signCheckEdges(img)[0]
 
 	if len(img.Tags) > 0 {
-		signed, err := di.hasSignature(ctx, identity, &edge)
+		missing, err := di.missingSignatures(ctx, identity, &edge)
 		if err != nil {
 			return status, err
 		}
 
-		status.Signed = signed
-		if !signed {
-			logrus.Warnf("No valid signature found for %s", img.String())
-		}
+		status.MissingSignatures = missing
+		status.Signed = len(missing) == 0
 	}
 
 	if !img.Attest {
@@ -706,6 +693,85 @@ func (di *DefaultPromoterImplementation) imageStatus(
 	}
 
 	return status, nil
+}
+
+// missingSignatures returns the digests promotion signs for the image of
+// an edge that have no signature of the expected identity for its
+// production reference. Promotion signs an image and, for an index, every
+// manifest below it, all in the repository of the image.
+func (di *DefaultPromoterImplementation) missingSignatures(
+	ctx context.Context, identity *verify.CertificateIdentity, edge *promotion.Edge,
+) ([]string, error) {
+	digests, err := di.signedDigests(ctx, edge)
+	if err != nil {
+		return nil, err
+	}
+
+	var missing []string
+
+	for _, digest := range digests {
+		signedEdge := *edge
+		signedEdge.Digest = image.Digest(digest)
+
+		signed, err := di.hasSignature(ctx, identity, &signedEdge)
+		if err != nil {
+			return nil, err
+		}
+
+		if !signed {
+			logrus.Warnf("No valid signature found for %s", canonicalDigestRef(&signedEdge))
+
+			missing = append(missing, digest)
+		}
+	}
+
+	return missing, nil
+}
+
+// signedDigests returns the digests promotion signs for the image of an
+// edge on the canonical registry: its own and, for an index, those of the
+// image manifests and indexes below it, like the recursive signing of
+// release-sdk selects them.
+func (di *DefaultPromoterImplementation) signedDigests(ctx context.Context, edge *promotion.Edge) ([]string, error) {
+	top, err := name.NewDigest(canonicalDigestRef(edge))
+	if err != nil {
+		return nil, fmt.Errorf("parsing digest reference: %w", err)
+	}
+
+	digests := []string{top.DigestStr()}
+	seen := map[string]bool{top.DigestStr(): true}
+
+	// Indexes are read in the order they are found, which the list keeps.
+	for i := 0; i < len(digests); i++ {
+		desc, err := di.getManifest(ctx, top.Context().Digest(digests[i]))
+		if err != nil {
+			return nil, err
+		}
+
+		if !desc.MediaType.IsIndex() {
+			continue
+		}
+
+		idx, err := v1.ParseIndexManifest(bytes.NewReader(desc.Manifest))
+		if err != nil {
+			return nil, fmt.Errorf("parsing index %s@%s: %w", top.Context(), digests[i], err)
+		}
+
+		for j := range idx.Manifests {
+			child := &idx.Manifests[j]
+			if !child.MediaType.IsImage() && !child.MediaType.IsIndex() {
+				continue
+			}
+
+			if digest := child.Digest.String(); !seen[digest] {
+				seen[digest] = true
+
+				digests = append(digests, digest)
+			}
+		}
+	}
+
+	return digests, nil
 }
 
 // hasSignature reports whether the signature tag of an edge on the
@@ -881,8 +947,11 @@ func attestationMatches(
 	return false
 }
 
-// FixMissingSignatures signs the unsigned images on the canonical registry
-// with their production reference, like promotion does.
+// FixMissingSignatures adds the signatures that images miss on the
+// canonical registry, with their production reference, like promotion
+// does. Only the digests without a signature are signed, each on its own:
+// keyless signatures never deduplicate, so signing an index recursively
+// would sign its signed manifests again.
 func (di *DefaultPromoterImplementation) FixMissingSignatures(
 	_ context.Context, opts *options.Options, results checkresults.Results,
 ) error {
@@ -895,7 +964,9 @@ func (di *DefaultPromoterImplementation) FixMissingSignatures(
 		return err
 	}
 
-	logrus.Infof("Signing %d images", len(unsigned))
+	targets := di.missingSignatureTargets(unsigned)
+
+	logrus.Infof("Signing %d digests of %d images", len(targets), len(unsigned))
 
 	//nolint:contextcheck
 	signOpts, err := di.initSigner(opts)
@@ -903,14 +974,14 @@ func (di *DefaultPromoterImplementation) FixMissingSignatures(
 		return err
 	}
 
+	signOpts.Recursive = false
+
 	g := new(errgroup.Group)
 	g.SetLimit(opts.MaxSignatureOps)
 
-	for i := range unsigned {
-		edge := di.signCheckEdges(&unsigned[i].Image)[0]
-
+	for _, target := range targets {
 		g.Go(func() error {
-			return di.signWithIdentity(signOpts, targetIdentity(&edge), canonicalDigestRef(&edge))
+			return di.signWithIdentity(signOpts, target.identity, target.reference)
 		})
 	}
 
@@ -919,6 +990,33 @@ func (di *DefaultPromoterImplementation) FixMissingSignatures(
 	}
 
 	return nil
+}
+
+// signTarget is a digest to sign, with the production reference its
+// signature claims.
+type signTarget struct {
+	identity, reference string
+}
+
+// missingSignatureTargets returns the digests of the unsigned images that
+// miss a signature, on the canonical registry.
+func (di *DefaultPromoterImplementation) missingSignatureTargets(results checkresults.Results) []signTarget {
+	var targets []signTarget
+
+	for _, status := range results.Unsigned() {
+		edge := di.signCheckEdges(&status.Image)[0]
+
+		for _, digest := range status.MissingSignatures {
+			edge.Digest = image.Digest(digest)
+
+			targets = append(targets, signTarget{
+				identity:  targetIdentity(&edge),
+				reference: canonicalDigestRef(&edge),
+			})
+		}
+	}
+
+	return targets
 }
 
 // FixMissingAttestations writes the promotion attestations of the

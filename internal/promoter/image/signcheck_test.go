@@ -760,11 +760,11 @@ func TestGetSignatureStatus(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, checkresults.Results{
 		{Image: f.good, Signed: true, Attested: true},
-		{Image: f.otherIdentity},
-		{Image: f.wrongReference},
+		{Image: f.otherIdentity, MissingSignatures: []string{f.otherIdentity.Digest}},
+		{Image: f.wrongReference, MissingSignatures: []string{f.wrongReference.Digest}},
 		// Images without tags are not signed by promotion.
 		{Image: f.tagless, Attested: true},
-		{Image: f.missing},
+		{Image: f.missing, MissingSignatures: []string{f.missing.Digest}},
 	}, results)
 
 	require.Equal(t, checkresults.Results{results[1], results[2], results[4]}, results.Unsigned())
@@ -781,6 +781,105 @@ func TestGetSignatureStatus(t *testing.T) {
 		{Image: f.good, Signed: true},
 		{Image: f.otherIdentity, Signed: true, Attested: true},
 	}, results)
+}
+
+func TestGetSignatureStatusIndex(t *testing.T) {
+	t.Parallel()
+
+	const imgName = "multi"
+
+	repo, di := newSignCheckRegistry(t)
+	imgRepo := repo + "/" + imgName
+	identity := "registry.k8s.io/" + imgName
+
+	// An index with two platform manifests, like a multi-arch image.
+	index, err := random.Index(1024, 1, 2)
+	require.NoError(t, err)
+
+	indexRef, err := name.ParseReference(imgRepo + ":" + testTagV1)
+	require.NoError(t, err)
+	require.NoError(t, remote.WriteIndex(indexRef, index, remote.WithTransport(di.getTransport())))
+
+	indexDigest, err := index.Digest()
+	require.NoError(t, err)
+
+	indexManifest, err := index.IndexManifest()
+	require.NoError(t, err)
+	require.Len(t, indexManifest.Manifests, 2)
+
+	first := indexManifest.Manifests[0].Digest.String()
+	second := indexManifest.Manifests[1].Digest.String()
+
+	img := checkresults.Image{Name: imgName, Digest: indexDigest.String(), Tags: []string{testTagV1}}
+
+	status := func() checkresults.Status {
+		results, err := di.GetSignatureStatus(context.Background(), testSignCheckOptions(), []checkresults.Image{img})
+		require.NoError(t, err)
+		require.Len(t, results, 1)
+
+		return results[0]
+	}
+
+	// Nothing is signed: the index and its manifests miss a signature.
+	require.Equal(t, checkresults.Status{
+		Image: img, MissingSignatures: []string{indexDigest.String(), first, second},
+	}, status())
+
+	// Signing stopped after the first manifest: the signed index does not
+	// make the image signed.
+	pushTestSignature(t, di, imgRepo, indexDigest.String(), identity, testSignerIdentity)
+	pushTestSignature(t, di, imgRepo, first, identity, testSignerIdentity)
+
+	partial := status()
+	require.Equal(t, checkresults.Status{Image: img, MissingSignatures: []string{second}}, partial)
+	require.True(t, partial.Unsigned())
+
+	// Only the manifest without a signature is signed.
+	require.Equal(t, []signTarget{{
+		identity:  identity,
+		reference: imgRepo + "@" + second,
+	}}, di.missingSignatureTargets(checkresults.Results{partial}))
+
+	// A signature of another identity does not count for a manifest either.
+	pushTestSignature(t, di, imgRepo, second, identity, testOtherIdentity)
+	require.Equal(t, []string{second}, status().MissingSignatures)
+
+	pushTestSignature(t, di, imgRepo, second, identity, testOtherIdentity, testSignerIdentity)
+	require.Equal(t, checkresults.Status{Image: img, Signed: true}, status())
+}
+
+func TestMissingSignatureTargets(t *testing.T) {
+	t.Parallel()
+
+	const (
+		repo        = "us-central1-docker.pkg.dev/k8s-artifacts-prod/images/"
+		childDigest = "sha256:" + "1111111111111111111111111111111111111111111111111111111111111111"
+	)
+
+	di := &DefaultPromoterImplementation{}
+
+	var (
+		tags    = []string{testTagV1}
+		perArch = checkresults.Image{Name: "kubernetes/" + testImageApp + "-s390x", Digest: testDigest, Tags: tags}
+		index   = checkresults.Image{Name: testImageApp, Digest: testDigest, Tags: []string{testTagV1, "v1"}}
+		signed  = checkresults.Image{Name: "signed", Digest: testDigest, Tags: tags}
+		tagless = checkresults.Image{Name: "tagless", Digest: testDigest}
+	)
+
+	results := checkresults.Results{
+		// A per architecture image, which promotion signs as well.
+		{Image: perArch, MissingSignatures: []string{testDigest}},
+		// A signed index with an unsigned manifest.
+		{Image: index, MissingSignatures: []string{childDigest}},
+		{Image: signed, Signed: true},
+		// Images without tags are not signed.
+		{Image: tagless},
+	}
+
+	require.Equal(t, []signTarget{
+		{identity: "registry.k8s.io/" + perArch.Name, reference: repo + perArch.Name + "@" + testDigest},
+		{identity: "registry.k8s.io/" + index.Name, reference: repo + index.Name + "@" + childDigest},
+	}, di.missingSignatureTargets(results))
 }
 
 // recordingPromotionGenerator records the promotion records and generates
@@ -935,7 +1034,7 @@ func TestAttestationNotRequired(t *testing.T) {
 
 	results, err := di.GetSignatureStatus(context.Background(), testSignCheckOptions(), []checkresults.Image{old})
 	require.NoError(t, err)
-	require.Equal(t, checkresults.Results{{Image: old}}, results)
+	require.Equal(t, checkresults.Results{{Image: old, MissingSignatures: []string{old.Digest}}}, results)
 	require.Empty(t, results.Unattested())
 	require.Equal(t, results, results.Unsigned())
 
