@@ -61,6 +61,17 @@ type FakePromoterImplementation struct {
 		result1 map[promotion.Edge]any
 		result2 error
 	}
+	FindPromotionRecordRepairsStub        func(context.Context, *imagepromotera.Options, map[promotion.Edge]any) (map[promotion.Edge]any, error)
+	findPromotionRecordRepairsMutex       sync.RWMutex
+	findPromotionRecordRepairsArgsForCall []FakePromoterImplementationFindPromotionRecordRepairsArgs
+	findPromotionRecordRepairsReturns     struct {
+		result1 map[promotion.Edge]any
+		result2 error
+	}
+	findPromotionRecordRepairsReturnsOnCall map[int]struct {
+		result1 map[promotion.Edge]any
+		result2 error
+	}
 	FixMissingAttestationsStub        func(context.Context, *imagepromotera.Options, checkresults.Results, provenance.Generator) error
 	fixMissingAttestationsMutex       sync.RWMutex
 	fixMissingAttestationsArgsForCall []FakePromoterImplementationFixMissingAttestationsArgs
@@ -266,6 +277,13 @@ type FakePromoterImplementationCarryAttestationsArgs struct {
 
 // FakePromoterImplementationFindAttestationRepairsArgs holds the arguments of one call to FindAttestationRepairs.
 type FakePromoterImplementationFindAttestationRepairsArgs struct {
+	Arg1 context.Context
+	Arg2 *imagepromotera.Options
+	Arg3 map[promotion.Edge]any
+}
+
+// FakePromoterImplementationFindPromotionRecordRepairsArgs holds the arguments of one call to FindPromotionRecordRepairs.
+type FakePromoterImplementationFindPromotionRecordRepairsArgs struct {
 	Arg1 context.Context
 	Arg2 *imagepromotera.Options
 	Arg3 map[promotion.Edge]any
@@ -599,6 +617,76 @@ func (fake *FakePromoterImplementation) FindAttestationRepairsReturnsOnCall(i in
 		})
 	}
 	fake.findAttestationRepairsReturnsOnCall[i] = struct {
+		result1 map[promotion.Edge]any
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairs(arg1 context.Context, arg2 *imagepromotera.Options, arg3 map[promotion.Edge]any) (map[promotion.Edge]any, error) {
+	fake.findPromotionRecordRepairsMutex.Lock()
+	ret, specificReturn := fake.findPromotionRecordRepairsReturnsOnCall[len(fake.findPromotionRecordRepairsArgsForCall)]
+	fake.findPromotionRecordRepairsArgsForCall = append(fake.findPromotionRecordRepairsArgsForCall, FakePromoterImplementationFindPromotionRecordRepairsArgs{arg1, arg2, arg3})
+	stub := fake.FindPromotionRecordRepairsStub
+	fakeReturns := fake.findPromotionRecordRepairsReturns
+	fake.recordInvocation("FindPromotionRecordRepairs", []interface{}{arg1, arg2, arg3})
+	fake.findPromotionRecordRepairsMutex.Unlock()
+	if stub != nil {
+		return stub(arg1, arg2, arg3)
+	}
+	if specificReturn {
+		return ret.result1, ret.result2
+	}
+	return fakeReturns.result1, fakeReturns.result2
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsCallCount() int {
+	fake.findPromotionRecordRepairsMutex.RLock()
+	defer fake.findPromotionRecordRepairsMutex.RUnlock()
+	return len(fake.findPromotionRecordRepairsArgsForCall)
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsCalls(stub func(context.Context, *imagepromotera.Options, map[promotion.Edge]any) (map[promotion.Edge]any, error)) {
+	fake.findPromotionRecordRepairsMutex.Lock()
+	defer fake.findPromotionRecordRepairsMutex.Unlock()
+	fake.FindPromotionRecordRepairsStub = stub
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsArgsForCall(i int) (context.Context, *imagepromotera.Options, map[promotion.Edge]any) {
+	fake.findPromotionRecordRepairsMutex.RLock()
+	defer fake.findPromotionRecordRepairsMutex.RUnlock()
+	argsForCall := fake.findPromotionRecordRepairsArgsForCall[i]
+	return argsForCall.Arg1, argsForCall.Arg2, argsForCall.Arg3
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsArgs() []FakePromoterImplementationFindPromotionRecordRepairsArgs {
+	fake.findPromotionRecordRepairsMutex.RLock()
+	defer fake.findPromotionRecordRepairsMutex.RUnlock()
+	args := make([]FakePromoterImplementationFindPromotionRecordRepairsArgs, len(fake.findPromotionRecordRepairsArgsForCall))
+	copy(args, fake.findPromotionRecordRepairsArgsForCall)
+	return args
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsReturns(result1 map[promotion.Edge]any, result2 error) {
+	fake.findPromotionRecordRepairsMutex.Lock()
+	defer fake.findPromotionRecordRepairsMutex.Unlock()
+	fake.FindPromotionRecordRepairsStub = nil
+	fake.findPromotionRecordRepairsReturns = struct {
+		result1 map[promotion.Edge]any
+		result2 error
+	}{result1, result2}
+}
+
+func (fake *FakePromoterImplementation) FindPromotionRecordRepairsReturnsOnCall(i int, result1 map[promotion.Edge]any, result2 error) {
+	fake.findPromotionRecordRepairsMutex.Lock()
+	defer fake.findPromotionRecordRepairsMutex.Unlock()
+	fake.FindPromotionRecordRepairsStub = nil
+	if fake.findPromotionRecordRepairsReturnsOnCall == nil {
+		fake.findPromotionRecordRepairsReturnsOnCall = make(map[int]struct {
+			result1 map[promotion.Edge]any
+			result2 error
+		})
+	}
+	fake.findPromotionRecordRepairsReturnsOnCall[i] = struct {
 		result1 map[promotion.Edge]any
 		result2 error
 	}{result1, result2}

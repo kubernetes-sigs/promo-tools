@@ -184,7 +184,7 @@ The promotion flow is organized into sequential pipeline phases:
 | 5 | **promote** | Copy images from staging to production |
 | 6 | **sign** | Sign promoted images with cosign (primary registry only) |
 | 7 | **attest** | Generate promotion provenance attestations, [carry staging attestations](#carrying-staging-attestations) and, with `--verification-summaries`, write [verification summaries](#verification-summaries) |
-| 8 | **repair** | [Carry the attestations and write the summaries](#repairing-carried-attestations-and-summaries) that promoted images with a provenance policy miss |
+| 8 | **repair** | Write the promotion attestations that promoted images miss, and [carry the attestations and write the summaries](#repairing-carried-attestations-and-summaries) that those with a provenance policy miss |
 
 Without `--confirm`, the pipeline stops after the validate phase (dry-run
 precheck). With `--parse-only`, it stops after parsing manifests.
@@ -755,9 +755,29 @@ summary records it as failed. Images whose attestations can't be discovered,
 for example because they are gone from staging, get nothing written. Images
 that don't satisfy their policies, or have a staging attestation the policies
 don't accept, never get it carried. All of them are discovered and evaluated
-again in every run that parses them. Promotion records are repaired by
-`kpromo sigcheck`. Repair failures are logged as warnings and don't fail the
-run, which promoted its images already, and later runs retry them.
+again in every run that parses them. Repair failures are logged as warnings
+and don't fail the run, which promoted its images already, and later runs
+retry them.
+
+The repair phase also writes the promotion attestation of promoted images
+that have none in the canonical registry, with or without a provenance
+policy, for example after a failed sign phase, which skips the attest phase.
+Rerunning the failed promotion job repairs its images. An image gets one
+only if:
+
+- the run is limited to a manifest diff, with `--use-prow-manifest-diff` or
+  `--manifest-diff-since`, so that only the digests of the diff are checked,
+- the digest was uploaded to the canonical registry in the last 24 hours:
+  an attestation written later would not record the promotion. The upload
+  time comes from the tag list of the repository, one request per
+  repository, and a registry that does not report it gets nothing written,
+- the image is still in the source registry, which the attestation names as
+  the source of the promotion.
+
+A promotion attestation of any signer counts, so one that `kpromo sigcheck`
+wrote first, which names neither the staging image nor the manifest, is not
+replaced. Images promoted more than 24 hours ago are left to `kpromo
+sigcheck`.
 
 A run only sees the digests its manifests are parsed with. With
 `--use-prow-manifest-diff` that is the digests the change added, and with
