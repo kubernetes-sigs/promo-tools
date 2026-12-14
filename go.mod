@@ -15,7 +15,7 @@ require (
 	github.com/in-toto/attestation v1.2.0
 	github.com/maxbrunsfeld/counterfeiter/v6 v6.14.0
 	github.com/policylabs/attestation v0.3.1
-	github.com/policylabs/collector v0.4.3
+	github.com/policylabs/collector v0.5.0
 	github.com/policylabs/signer v0.8.0
 	github.com/sigstore/cosign/v3 v3.1.6
 	github.com/sigstore/protobuf-specs v0.5.3-0.20261112181914-a84bc5ff572a
@@ -204,7 +204,7 @@ require (
 	github.com/jellydator/ttlcache/v3 v3.4.1 // indirect
 	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
-	github.com/klauspost/compress v1.20.3 // indirect
+	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/lestrrat-go/blackmagic v1.0.4 // indirect
 	github.com/lestrrat-go/dsig v1.3.0 // indirect
 	github.com/lestrrat-go/dsig-secp256k1 v1.0.0 // indirect
