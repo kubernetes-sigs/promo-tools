@@ -17,6 +17,7 @@ limitations under the License.
 package imagepromoter
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -69,6 +70,11 @@ type DefaultPromoterImplementation struct {
 
 	// vulnScanner abstracts vulnerability scanning of container images.
 	vulnScanner vuln.Scanner
+
+	// listUploadTimes overrides how the upload times of the digests of a
+	// repository are read, for registries without the tag list extension
+	// of Google's registries.
+	listUploadTimes func(ctx context.Context, repo string) (map[string]time.Time, error)
 
 	// signCheckRepo overrides the production repository on the canonical
 	// registry checked by sigcheck. It is only set by tests.

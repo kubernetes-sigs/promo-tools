@@ -18,8 +18,10 @@ package imagepromoter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/random"
@@ -264,4 +266,186 @@ func TestFindAttestationRepairsIndex(t *testing.T) {
 
 	pushSummary(t, di, dst+unlisted, provenance.SummaryVerifierID)
 	require.Empty(t, find())
+}
+
+// uploadedAt makes the test registry report that every digest asked for
+// was uploaded that long ago, like the tag list of Google's registries.
+func uploadedAt(di *DefaultPromoterImplementation, age time.Duration, digests ...image.Digest) {
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		uploaded := map[string]time.Time{}
+		for _, digest := range digests {
+			uploaded[string(digest)] = time.Now().Add(-age)
+		}
+
+		return uploaded, nil
+	}
+}
+
+func TestFindPromotionRecordRepairs(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
+	// Another tag of the same digest is repaired along with it.
+	other := edge
+	other.SrcImageTag.Tag, other.DstImageTag.Tag = "v1", "v1"
+	edges := map[promotion.Edge]any{edge: nil, other: nil}
+
+	find := func(opts *options.Options) map[promotion.Edge]any {
+		t.Helper()
+
+		repairs, err := di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+		require.NoError(t, err)
+
+		return repairs
+	}
+
+	// The attest phase of the promotion did not run. The verification
+	// summary is another attestation.
+	pushSummary(t, di, edge.DstReference(), provenance.SummaryVerifierID)
+	require.Equal(t, edges, find(repairTestOptions()))
+
+	// Nothing is attested without signing.
+	unsigned := repairTestOptions()
+	unsigned.SignImages = false
+	require.Empty(t, find(unsigned))
+
+	// Like when it is written, a promotion attestation of any signer
+	// counts, for example the one sigcheck wrote.
+	pushTestAttestation(t, di, host+"/production/myimage", string(edge.Digest), "registry.k8s.io/myimage", testOtherIdentity)
+	require.Empty(t, find(repairTestOptions()))
+}
+
+func TestFindPromotionRecordRepairsWindow(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	edges := map[promotion.Edge]any{edge: nil}
+
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+		want map[promotion.Edge]any
+	}{
+		{name: "just promoted", age: time.Minute, want: edges},
+		{name: "within the window", age: promotionRecordRepairWindow - time.Hour, want: edges},
+		{name: "promoted a while ago", age: promotionRecordRepairWindow + time.Hour, want: map[promotion.Edge]any{}},
+		{name: "promoted long ago", age: 90 * 24 * time.Hour, want: map[promotion.Edge]any{}},
+	} {
+		uploadedAt(di, tc.age, edge.Digest)
+
+		repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+		require.NoError(t, err, tc.name)
+		require.Equal(t, tc.want, repairs, tc.name)
+	}
+
+	// A registry that does not tell when the digest was uploaded: the
+	// promotion may be old, so nothing is written.
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		return map[string]time.Time{string(edge.Digest): {}}, nil
+	}
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+
+	// The upload times can't be read.
+	di.listUploadTimes = func(context.Context, string) (map[string]time.Time, error) {
+		return nil, errors.New("listing failed")
+	}
+
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.ErrorContains(t, err, "listing failed")
+	require.Empty(t, repairs)
+}
+
+func TestFindPromotionRecordRepairsSource(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
+	// The same digest promoted from a staging repository that no longer
+	// has it: the attestation must not name it as a source.
+	gone := edge
+	gone.SrcImageTag.Name = "removed"
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{edge: nil, gone: nil})
+	require.NoError(t, err)
+	require.Equal(t, map[promotion.Edge]any{edge: nil}, repairs)
+
+	// Without any source left, nothing is repaired.
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{gone: nil})
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+}
+
+func TestFindPromotionRecordRepairsError(t *testing.T) {
+	t.Parallel()
+
+	// A failed check is reported and does not keep the others from being
+	// repaired.
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
+	broken := edge
+	broken.DstImageTag.Name = "Invalid"
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(),
+		map[promotion.Edge]any{edge: nil, broken: nil})
+	require.ErrorContains(t, err, "Invalid")
+	require.Equal(t, map[promotion.Edge]any{edge: nil}, repairs)
+}
+
+func TestFindPromotionRecordRepairsNotPromoted(t *testing.T) {
+	t.Parallel()
+
+	host, di := newTLSTestRegistry(t)
+
+	// Only in staging, for example because the destination lost it.
+	digest := pushTestImage(t, di, host+"/staging/myimage:"+testTagV1)
+	edges := map[promotion.Edge]any{testEdgeForHost(host, image.Digest(digest)): nil}
+
+	uploadedAt(di, time.Hour)
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), repairTestOptions(), edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
+}
+
+func TestRepairPromotionRecord(t *testing.T) {
+	t.Parallel()
+
+	// What the repair phase does: the missing attestation is found,
+	// written by the attest step and no longer missing.
+	host, di := newTLSTestRegistry(t)
+	edge := promotedTestEdge(t, di, host)
+	uploadedAt(di, time.Hour, edge.Digest)
+
+	edges := map[promotion.Edge]any{edge: nil}
+	opts := repairTestOptions()
+
+	repairs, err := di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+	require.NoError(t, err)
+	require.Equal(t, edges, repairs)
+
+	di.attSigner = &certBundleSigner{identity: testSignerIdentity, t: t}
+
+	gen := &recordingPromotionGenerator{}
+	require.NoError(t, di.WriteProvenanceAttestations(context.Background(), opts, nil, repairs, gen))
+
+	// The record names the staging image, which sigcheck does not know.
+	require.Len(t, gen.records, 1)
+	require.Equal(t, edge.SrcReference(), gen.records[0].GetSrcRef())
+
+	repairs, err = di.FindPromotionRecordRepairs(context.Background(), opts, edges)
+	require.NoError(t, err)
+	require.Empty(t, repairs)
 }
