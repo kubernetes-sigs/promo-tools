@@ -131,8 +131,109 @@ func TestPromoteImagesRepair(t *testing.T) {
 	require.Contains(t, rt.sut.Discoveries(), ref)
 	require.Contains(t, rt.sut.Provenance(), ref)
 
-	// The promotion records are left to sigcheck.
+	// The run is not limited to a manifest diff, so the promotion
+	// attestations are not repaired.
+	require.Equal(t, 0, rt.mock.FindPromotionRecordRepairsCallCount())
 	require.Equal(t, 1, rt.mock.WriteProvenanceAttestationsCallCount())
+}
+
+func TestPromoteImagesRepairPromotionRecords(t *testing.T) {
+	findErr := errors.New("registry unavailable")
+
+	for _, tc := range []struct {
+		name string
+		opts options.Options
+		// promoting promotes one of the two tags in this run.
+		promoting bool
+		// found is what the implementation reports: all candidates or none.
+		found   bool
+		findErr error
+		// wantCandidates is the number of edges checked, wantWritten of
+		// edges attested by the repair.
+		wantCandidates, wantWritten int
+	}{
+		{
+			name: "prow manifest diff", opts: options.Options{Confirm: true, SignImages: true, UseProwManifestDiff: true},
+			found: true, wantCandidates: 2, wantWritten: 2,
+		},
+		{
+			name: "manifest diff since", opts: options.Options{Confirm: true, SignImages: true, ManifestDiffSince: "14 days"},
+			found: true, wantCandidates: 2, wantWritten: 2,
+		},
+		{
+			name: "images promoted in this run", opts: options.Options{Confirm: true, SignImages: true, UseProwManifestDiff: true},
+			promoting: true, found: true, wantCandidates: 1, wantWritten: 1,
+		},
+		{
+			name: "nothing missing", opts: options.Options{Confirm: true, SignImages: true, UseProwManifestDiff: true},
+			wantCandidates: 2,
+		},
+		{
+			name: "failed checks", opts: options.Options{Confirm: true, SignImages: true, UseProwManifestDiff: true},
+			found: true, findErr: findErr, wantCandidates: 2, wantWritten: 2,
+		},
+		{name: "no manifest diff", opts: options.Options{Confirm: true, SignImages: true}},
+		{name: "without signing", opts: options.Options{Confirm: true, UseProwManifestDiff: true}},
+		{name: "dry run", opts: options.Options{SignImages: true, UseProwManifestDiff: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// No provenance policy: every promoted image is attested.
+			rt := newRepairTest(t, nil)
+
+			var promoting promotion.Edge
+
+			if tc.promoting {
+				for edge := range rt.edges {
+					promoting = edge
+
+					break
+				}
+
+				rt.mock.GetPromotionEdgesReturns(map[promotion.Edge]any{promoting: nil}, nil)
+			}
+
+			rt.mock.FindPromotionRecordRepairsStub = func(
+				_ context.Context, _ *options.Options, candidates map[promotion.Edge]any,
+			) (map[promotion.Edge]any, error) {
+				if !tc.found {
+					return nil, tc.findErr
+				}
+
+				return candidates, tc.findErr
+			}
+
+			// A failed repair only warns.
+			require.NoError(t, rt.sut.PromoteImages(context.Background(), &tc.opts))
+
+			if tc.wantCandidates == 0 {
+				require.Equal(t, 0, rt.mock.FindPromotionRecordRepairsCallCount())
+			} else {
+				require.Equal(t, 1, rt.mock.FindPromotionRecordRepairsCallCount())
+				_, _, candidates := rt.mock.FindPromotionRecordRepairsArgsForCall(0)
+				require.Len(t, candidates, tc.wantCandidates)
+				require.NotContains(t, candidates, promoting)
+			}
+
+			// The attest phase of a confirmed run writes for the images
+			// it promoted, the repair for the promoted ones.
+			attest := 0
+			if tc.opts.Confirm {
+				attest = 1
+			}
+
+			if tc.wantWritten == 0 {
+				require.Equal(t, attest, rt.mock.WriteProvenanceAttestationsCallCount())
+
+				return
+			}
+
+			require.Equal(t, attest+1, rt.mock.WriteProvenanceAttestationsCallCount())
+			_, _, mfests, written, _ := rt.mock.WriteProvenanceAttestationsArgsForCall(attest)
+			require.Len(t, mfests, 1)
+			require.Len(t, written, tc.wantWritten)
+			require.NotContains(t, written, promoting)
+		})
+	}
 }
 
 func TestPromoteImagesRepairCandidates(t *testing.T) {
