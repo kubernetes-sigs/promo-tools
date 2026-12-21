@@ -3,7 +3,7 @@ module sigs.k8s.io/promo-tools/v4
 go 1.27.0
 
 require (
-	cloud.google.com/go/containeranalysis v0.21.1
+	cloud.google.com/go/containeranalysis v0.22.0
 	cloud.google.com/go/iam v1.15.1
 	cloud.google.com/go/storage v1.71.1
 	github.com/aws/aws-sdk-go-v2 v1.50.0
@@ -48,7 +48,7 @@ require (
 	cloud.google.com/go/auth v0.24.7 // indirect
 	cloud.google.com/go/auth/oauth2adapt v0.3.1 // indirect
 	cloud.google.com/go/compute/metadata v0.10.0 // indirect
-	cloud.google.com/go/grafeas v0.5.0 // indirect
+	cloud.google.com/go/grafeas v0.6.1 // indirect
 	cloud.google.com/go/monitoring v1.31.0 // indirect
 	connectrpc.com/connect v1.20.0 // indirect
 	cuelabs.dev/go/oci/ociregistry v0.0.0-20260601085548-328ff8e2c943 // indirect
@@ -307,7 +307,7 @@ require (
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/tools v0.53.0 // indirect
-	google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2 // indirect
+	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261208174415-ec42e8b014cb // indirect
 	google.golang.org/grpc v1.86.0 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
