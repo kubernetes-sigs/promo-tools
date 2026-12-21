@@ -4,7 +4,7 @@ go 1.27.0
 
 require (
 	cloud.google.com/go/containeranalysis v0.22.0
-	cloud.google.com/go/iam v1.15.1
+	cloud.google.com/go/iam v1.16.0
 	cloud.google.com/go/storage v1.71.1
 	github.com/aws/aws-sdk-go-v2 v1.50.0
 	github.com/aws/aws-sdk-go-v2/config v1.34.0

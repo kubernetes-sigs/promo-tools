@@ -19,8 +19,8 @@ cloud.google.com/go/containeranalysis v0.22.0 h1:oWI4TOyYNNENop0ptG3LWpu6F5iDOWI
 cloud.google.com/go/containeranalysis v0.22.0/go.mod h1:RYA5Yb1w21r1b7iRhcowcHSAMgY9D5tRADf8Me/PJC0=
 cloud.google.com/go/grafeas v0.6.1 h1:7Vxpf+pV6CKCTPiiV0hpizaabrbOj3jNNttxUR2dQbw=
 cloud.google.com/go/grafeas v0.6.1/go.mod h1:3zHxo1cx37qugBjbZ5CYfKiAwWqIQhn7GCY7OvPRgrU=
-cloud.google.com/go/iam v1.15.1 h1:i6EXLKyIi0Sh72p+5+Fz0PfnzB63bkneVpaBCGrjlWs=
-cloud.google.com/go/iam v1.15.1/go.mod h1:nDJ/rfCzLKyBUY1AeiSQwOAJg/AN7zZ2QmNzRTcK2jM=
+cloud.google.com/go/iam v1.16.0 h1:by0ySF2gp+cmYR8EGwt/dxBzt8WMnWgP8oZ4ZEKLHKI=
+cloud.google.com/go/iam v1.16.0/go.mod h1:J47y4Qk9/tbI68iAb1ry5IVegV2v9Oe3/vPEILqI2fw=
 cloud.google.com/go/kms v1.36.0 h1:Yewd4nwxa5IOaYJX0dpfzEM5PMCcg6d2LOdrW7V7bbQ=
 cloud.google.com/go/kms v1.36.0/go.mod h1:BZZ2mD9XlonF2JRr7DVIokrTeHKG/CKde5aSPHqeuS4=
 cloud.google.com/go/logging v1.21.1 h1:fvlcl/l7d4b0f3T5Y7u37GeDEPeDEKXN/y/Xs+KluUE=
